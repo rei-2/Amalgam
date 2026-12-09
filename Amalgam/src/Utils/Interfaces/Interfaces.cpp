@@ -56,7 +56,6 @@ bool CInterfaces::Initialize()
 			}
 		}
 
-		SDK::Output(Interface->m_sName, std::format("{}, {}", Interface->m_nType, Interface->m_nDereferenceCount).c_str(), {}, OUTPUT_DEBUG);
 		switch (Interface->m_nType)
 		{
 		case 0:
@@ -83,7 +82,6 @@ bool CInterfaces::Initialize()
 		}
 		}
 
-		SDK::Output(Interface->m_sName, std::format("{}", uintptr_t(*Interface->m_pPtr)).c_str(), {}, OUTPUT_DEBUG);
 		for (int n = 0; n < Interface->m_nDereferenceCount; n++)
 		{
 			if (*Interface->m_pPtr)
