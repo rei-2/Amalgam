@@ -8,6 +8,8 @@
 #include <boost/algorithm/string/split.hpp>
 #include <boost/algorithm/string/classification.hpp>
 
+#include "../../SDK/SDK.h" // removeme
+
 #pragma warning (disable: 4172)
 
 InterfaceInit_t::InterfaceInit_t(void** pPtr, const char* sDLL, const char* sName, int8_t nType, int8_t nOffset, int8_t nDereferenceCount, bool bNullCheck)
@@ -54,6 +56,7 @@ bool CInterfaces::Initialize()
 			}
 		}
 
+		SDK::Output(Interface->m_sName, std::format("{}, {}", Interface->m_nType, Interface->m_nDereferenceCount).c_str(), {}, OUTPUT_DEBUG);
 		switch (Interface->m_nType)
 		{
 		case 0:
@@ -80,9 +83,10 @@ bool CInterfaces::Initialize()
 		}
 		}
 
+		SDK::Output(Interface->m_sName, std::format("{}", uintptr_t(*Interface->m_pPtr)).c_str(), {}, OUTPUT_DEBUG);
 		for (int n = 0; n < Interface->m_nDereferenceCount; n++)
 		{
-			if (Interface->m_pPtr)
+			if (*Interface->m_pPtr)
 				*Interface->m_pPtr = *reinterpret_cast<void**>(*Interface->m_pPtr);
 		}
 
