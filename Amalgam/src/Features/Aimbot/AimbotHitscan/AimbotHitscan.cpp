@@ -150,25 +150,67 @@ static inline std::vector<Target_t> GetTargets(CTFPlayer* pLocal, CTFWeaponBase*
 
 
 
-std::vector<HitscanHitbox_t> CAimbotHitscan::GetHitboxes(CTFPlayer* pLocal, CTFWeaponBase* pWeapon, CBaseEntity* pTarget)
+static inline CObjectSentrygun* GetOwnSentry(CTFPlayer* pLocal)
 {
-	std::vector<HitscanHitbox_t> vHitboxes = {};
-
-	if (pWeapon->GetWeaponID() == TF_WEAPON_LASER_POINTER)
+	for (auto pEntity : H::Entities.GetGroup(EntityEnum::BuildingTeam))
 	{
-		CObjectSentrygun* pSentry = nullptr;
-		for (auto pEntity : H::Entities.GetGroup(EntityEnum::BuildingTeam))
+		if (pEntity->IsSentrygun() && pEntity->As<CBaseObject>()->m_hBuilder().GetEntryIndex() == pLocal->entindex())
+			return pEntity->As<CObjectSentrygun>();
+	}
+	return nullptr;
+}
+
+// wrangler: where the laser dot has to land so the sentry (which turns toward the dot and shoots from itself)
+// fires along a line that crosses vPoint. the dot is placed by our eyes, so it needs a surface we can see:
+// the point itself when bDirect and we see it, otherwise the first surface behind it on the sentry's line
+bool CAimbotHitscan::GetWranglerDot(CTFPlayer* pLocal, const Vec3& vFrom, const Vec3& vPoint, float flMaxBehind, bool bDirect, Vec3& vDot)
+{
+	const Vec3 vEye = pLocal->GetShootPos();
+	CTraceFilterWorldAndPropsOnly filter = {};
+	CGameTrace trace = {};
+
+	if (bDirect)
+	{
+		SDK::Trace(vEye, vPoint, MASK_SHOT, &filter, &trace);
+		if (trace.endpos.DistTo(vPoint) < 16.f)
 		{
-			if (pEntity->IsSentrygun() && pEntity->As<CBaseObject>()->m_hBuilder().GetEntryIndex() == I::EngineClient->GetLocalPlayer())
-			{
-				pSentry = pEntity->As<CObjectSentrygun>();
-				break;
-			}
+			vDot = vPoint;
+			return true;
 		}
-		if (!pSentry)
-			return vHitboxes;
+	}
+
+	if (vFrom.DistTo(vPoint) < 1.f)
+		return false;
+	const Vec3 vDir = (vPoint - vFrom).Normalized();
+	SDK::Trace(vPoint - vDir * 4.f, vPoint + vDir * flMaxBehind, MASK_SHOT, &filter, &trace);
+	if (trace.fraction == 1.f)
+		return false;
+
+	const Vec3 vSurface = trace.endpos;
+	SDK::Trace(vEye, vSurface, MASK_SHOT, &filter, &trace);
+	if (trace.endpos.DistTo(vSurface) > 16.f)
+		return false;
+
+	vDot = vSurface;
+	return true;
+}
+
+// wrangler: every spot on the target (center, head, feet) that the sentry sees, with the dot that lines the sentry up on it
+// cached per target for the tick, Run clears it
+const std::vector<WranglerPoint_t>& CAimbotHitscan::GetWranglerPoints(CTFPlayer* pLocal, CBaseEntity* pTarget)
+{
+	auto itCache = m_mWranglerPoints.find(pTarget->entindex());
+	if (itCache != m_mWranglerPoints.end())
+		return itCache->second;
+
+	std::vector<WranglerPoint_t> vPoints = {};
+	if (auto pSentry = GetOwnSentry(pLocal))
+	{
+		const Vec3 vSentry = pSentry->m_vecOrigin() + pSentry->GetOffset() / 2 * pSentry->m_flModelScale();
+		const bool bPlayer = pTarget->IsPlayer();
 
 		Vec3 vOrigin = pTarget->m_vecOrigin();
+		if (bPlayer)
 		{
 			MoveStorage tMoveStorage; // run movesim based on ping
 			F::MoveSim.Initialize(pTarget, tMoveStorage);
@@ -182,12 +224,32 @@ std::vector<HitscanHitbox_t> CAimbotHitscan::GetHitboxes(CTFPlayer* pLocal, CTFW
 			}
 			F::MoveSim.Restore(tMoveStorage);
 		}
-		if (!SDK::VisPosWorld(nullptr, pTarget, pSentry->m_vecOrigin() + pSentry->GetOffset() / 2 * pSentry->m_flModelScale(), vOrigin + pTarget->GetOffset() / 2))
-			return vHitboxes;
 
-		vHitboxes.emplace_back(nullptr, vOrigin);
-		return vHitboxes;
+		std::vector<Vec3> vCandidates = { vOrigin + pTarget->GetOffset() / 2 };
+		if (bPlayer)
+		{
+			vCandidates.push_back(vOrigin + Vec3(0.f, 0.f, pTarget->m_vecMaxs().z * 0.9f)); // head
+			vCandidates.push_back(vOrigin + Vec3(0.f, 0.f, pTarget->m_vecMins().z + 6.f)); // feet
+		}
+
+		for (auto& vPoint : vCandidates)
+		{
+			if (vSentry.DistToSqr(vPoint) > powf(8192.f, 2.f)
+				|| !SDK::VisPosWorld(nullptr, pTarget, vSentry, vPoint))
+				continue;
+
+			Vec3 vDot;
+			if (GetWranglerDot(pLocal, vSentry, vPoint, 1024.f, true, vDot))
+				vPoints.push_back({ vPoint, vDot });
+		}
 	}
+
+	return m_mWranglerPoints.emplace(pTarget->entindex(), std::move(vPoints)).first->second;
+}
+
+std::vector<HitscanHitbox_t> CAimbotHitscan::GetHitboxes(CTFPlayer* pLocal, CTFWeaponBase* pWeapon, CBaseEntity* pTarget)
+{
+	std::vector<HitscanHitbox_t> vHitboxes = {};
 
 	if (!pTarget->IsPlayer())
 	{
@@ -390,12 +452,34 @@ int CAimbotHitscan::CanHit(Target_t& tTarget, CTFPlayer* pLocal, CTFWeaponBase* 
 		return false;
 
 	m_vEyePos = pLocal->GetShootPos();
+
+	// the wrangled sentry shoots from itself, not from us: range and sight are checked from the sentry,
+	// on several points of the target, and our eyes only have to be able to put the laser dot on a surface
+	if (pWeapon->GetWeaponID() == TF_WEAPON_LASER_POINTER)
+	{
+		int iReturn = false;
+		for (auto& tPoint : GetWranglerPoints(pLocal, tTarget.m_pEntity))
+		{
+			Vec3 vAngles; bool bChanged = Aim(G::CurrentUserCmd->viewangles, Math::CalcAngle(m_vEyePos, tPoint.m_vDot), vAngles);
+			if (!F::AimbotGlobal.ShouldAimAtAngle(vAngles))
+				continue;
+
+			if (!bChanged)
+			{
+				tTarget.m_vAngleTo = vAngles;
+				tTarget.m_vPos = tPoint.m_vPos;
+				return true;
+			}
+			if (iReturn != 2 || vAngles.DeltaAngle(G::CurrentUserCmd->viewangles).Length2DSqr() < tTarget.m_vAngleTo.DeltaAngle(G::CurrentUserCmd->viewangles).Length2DSqr())
+				tTarget.m_vAngleTo = vAngles;
+			iReturn = 2;
+		}
+		return iReturn;
+	}
+
 	bool bPlayer = tTarget.m_pEntity->IsPlayer();
-	bool bWrangler = pWeapon->GetWeaponID() == TF_WEAPON_LASER_POINTER;
-	// the wrangled sentry shoots from itself, not from us, so the wrangler's own script range says
-	// nothing about what it can hit: use the trace limit instead (the server caps an unwrangled
-	// sentry at 1100 units by itself)
-	float flMaxRangeSqr = powf(bWrangler ? 8192.f : pWeapon->GetRange(), 2.f);
+	bool bWrangler = false;
+	float flMaxRangeSqr = powf(pWeapon->GetRange(), 2.f);
 
 	std::vector<TickRecord*> vRecords = {};
 	if (F::Backtrack.GetRecords(tTarget.m_pEntity, vRecords) && !bWrangler)
@@ -708,16 +792,6 @@ static inline void DrawVisuals(CTFPlayer* pLocal, Target_t& tTarget, int nWeapon
 	}
 }
 
-static inline CObjectSentrygun* GetOwnSentry(CTFPlayer* pLocal)
-{
-	for (auto pEntity : H::Entities.GetGroup(EntityEnum::BuildingTeam))
-	{
-		if (pEntity->IsSentrygun() && pEntity->As<CBaseObject>()->m_hBuilder().GetEntryIndex() == pLocal->entindex())
-			return pEntity->As<CObjectSentrygun>();
-	}
-	return nullptr;
-}
-
 void CAimbotHitscan::TrackSentryRockets(CTFPlayer* pLocal)
 {	// a rocket fired by hand or by the sentry itself also starts the 3 second refire
 	auto pSentry = GetOwnSentry(pLocal);
@@ -735,8 +809,9 @@ void CAimbotHitscan::TrackSentryRockets(CTFPlayer* pLocal)
 	m_iLastRockets = iRockets;
 }
 
-// wrangled sentry rockets: aim at the ground where the target will be when the rocket gets there
-// the sentry shoots at the laser dot, so the lead has to land on a surface (only grounded targets)
+// wrangled sentry rockets: the rocket flies straight (1100 u/s, no gravity), so the intercept is exact:
+// walk the target forward until the rocket would reach it. the sentry turns toward the laser dot, so the dot
+// goes on the floor under a grounded target, or on the first surface behind an airborne one (within splash)
 // returns 0 nothing, 1 aiming (letting the turret turn), 2 aiming and fire
 int CAimbotHitscan::WranglerRocket(CTFPlayer* pLocal, Target_t& tTarget, Vec3& vAngle)
 {
@@ -750,8 +825,7 @@ int CAimbotHitscan::WranglerRocket(CTFPlayer* pLocal, Target_t& tTarget, Vec3& v
 
 	// rockets have a 3 second refire (TrackSentryRockets notices every one that leaves)
 	const int iRockets = pSentry->m_iAmmoRockets();
-	if (!iRockets || dTime - m_dLastRocketFire < 2.85
-		|| tTarget.m_iTargetType == TargetEnum::Player && !tTarget.m_pEntity->As<CTFPlayer>()->m_hGroundEntity())
+	if (!iRockets || dTime - m_dLastRocketFire < 2.85)
 	{
 		m_iRocketHold = 0;
 		return 0;
@@ -784,20 +858,21 @@ int CAimbotHitscan::WranglerRocket(CTFPlayer* pLocal, Target_t& tTarget, Vec3& v
 		F::MoveSim.Restore(tMoveStorage);
 	}
 
-	// the laser has to land on the floor there, and the sentry has to see that spot
+	// grounded at arrival: aim at the floor under their feet. in the air: aim at the body
 	CGameTrace trace = {};
 	CTraceFilterWorldAndPropsOnly filter = {};
 	const Vec3 vEyePos = pLocal->GetShootPos();
-	const Vec3 vAim = vFeet + Vec3(0.f, 0.f, 1.f);
-	SDK::Trace(vEyePos, vEyePos + (vAim - vEyePos).Normalized() * (vEyePos.DistTo(vAim) + 64.f), MASK_SHOT, &filter, &trace);
-	if (trace.fraction == 1.f || trace.endpos.DistTo(vFeet) > 48.f)
-	{
-		m_iRocketHold = 0;
-		return 0;
-	}
-	const Vec3 vDot = trace.endpos;
-	SDK::Trace(vRocketPos, vDot, MASK_SHOT, &filter, &trace);
-	if (trace.endpos.DistTo(vDot) > 24.f)
+	Vec3 vAim = vFeet + tTarget.m_pEntity->GetOffset() / 2;
+	bool bGrounded = false;
+	SDK::Trace(vFeet + Vec3(0.f, 0.f, 8.f), vFeet - Vec3(0.f, 0.f, 32.f), MASK_SHOT, &filter, &trace);
+	if (trace.fraction < 1.f && !trace.startsolid)
+		vAim = trace.endpos + Vec3(0.f, 0.f, 1.f), bGrounded = true;
+
+	// the sentry has to see that spot, and the rocket has to be able to get there
+	SDK::Trace(vRocketPos, vAim, MASK_SHOT, &filter, &trace);
+	Vec3 vDot;
+	if (vRocketPos.DistTo(vAim) > flMaxDist || trace.endpos.DistTo(vAim) > 24.f
+		|| !GetWranglerDot(pLocal, vRocketPos, vAim, bGrounded ? 24.f : 100.f, false, vDot))
 	{
 		m_iRocketHold = 0;
 		return 0;
@@ -886,6 +961,24 @@ void CAimbotHitscan::Run(CTFPlayer* pLocal, CTFWeaponBase* pWeapon, CUserCmd* pC
 	case TF_WEAPON_SNIPERRIFLE_CLASSIC:
 		if (iRealAimType)
 			pCmd->buttons |= IN_ATTACK;
+	}
+
+	if (nWeaponID == TF_WEAPON_LASER_POINTER)
+	{	// within the same priority, the target the sentry can see in the most places goes first
+		m_mWranglerPoints.clear();
+		std::vector<std::pair<size_t, Target_t>> vScored = {};
+		for (auto& tTarget : vTargets)
+			vScored.emplace_back(GetWranglerPoints(pLocal, tTarget.m_pEntity).size(), tTarget);
+		std::stable_sort(vScored.begin(), vScored.end(), [&](const auto& a, const auto& b) -> bool
+		{
+			if (F::AimbotGlobal.ComparePriority(a.second, b.second))
+				return true;
+			if (F::AimbotGlobal.ComparePriority(b.second, a.second))
+				return false;
+			return a.first > b.first;
+		});
+		for (size_t i = 0; i < vTargets.size(); i++)
+			vTargets[i] = vScored[i].second;
 	}
 
 	if (!G::AimTarget.m_iEntIndex)

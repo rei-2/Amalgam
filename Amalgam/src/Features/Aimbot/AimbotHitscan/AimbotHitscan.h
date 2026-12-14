@@ -12,9 +12,19 @@ struct HitscanHitbox_t
 	int m_iHitbox = 0;
 };
 
+struct WranglerPoint_t
+{
+	Vec3 m_vPos = {}; // spot on the target the sentry sees
+	Vec3 m_vDot = {}; // where the laser dot goes so the sentry lines up on it
+};
+
 class CAimbotHitscan
 {
 private:
+	bool GetWranglerDot(CTFPlayer* pLocal, const Vec3& vFrom, const Vec3& vPoint, float flMaxBehind, bool bDirect, Vec3& vDot);
+	const std::vector<WranglerPoint_t>& GetWranglerPoints(CTFPlayer* pLocal, CBaseEntity* pTarget);
+	std::unordered_map<int, std::vector<WranglerPoint_t>> m_mWranglerPoints; // per target, per tick
+
 	std::vector<HitscanHitbox_t> GetHitboxes(CTFPlayer* pLocal, CTFWeaponBase* pWeapon, CBaseEntity* pTarget);
 	int GetHitboxPriority(int nHitbox, CTFPlayer* pLocal, CTFWeaponBase* pWeapon, CBaseEntity* pTarget);
 	void GetHitboxInfo(HitscanHitbox_t& tHitbox, CBaseEntity* pTarget, matrix3x4* aBones = nullptr, const matrix3x4** pTransform = nullptr, Vec3* pMins = nullptr, Vec3* pMaxs = nullptr);
