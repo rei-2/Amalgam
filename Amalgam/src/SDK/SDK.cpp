@@ -150,8 +150,15 @@ static BOOL CALLBACK EnumWindow(HWND hWindow, LPARAM lParam)
 	if (dwProcessID != s_dwProcessID)
 		return TRUE;
 
-	*reinterpret_cast<HWND*>(lParam) = hWindow;
-	return FALSE;
+	if (!*reinterpret_cast<HWND*>(lParam))
+		*reinterpret_cast<HWND*>(lParam) = hWindow;
+
+	static auto Msg = U::Memory.GetModuleExport<void(*)(const char* pMsgFormat, ...)>("tier0.dll", "Msg");
+	char sWindowTitle[64];
+	GetWindowText(hWindow, sWindowTitle, sizeof(sWindowTitle));
+	Msg("%s, %i\n", sWindowTitle, uintptr_t(hWindow));
+
+	return TRUE;
 }
 HWND SDK::GetProcessWindow()
 {
