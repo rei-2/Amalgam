@@ -4,35 +4,12 @@
 #include "../Features/ImGui/Menu/Menu.h"
 #include "../Features/EnginePrediction/EnginePrediction.h"
 #include "../Features/Ticks/Ticks.h"
+#include <Psapi.h>
 
 #pragma warning (disable : 6385)
 
 MAKE_SIGNATURE(CAttributeManager_AttribHookValue_Float, "client.dll", "4C 8B DC 49 89 5B ? 49 89 6B ? 56 57 41 54 41 56 41 57 48 83 EC ? 48 8B 3D ? ? ? ? 4C 8D 35", 0x0);
 MAKE_SIGNATURE(IHasGenericMeter_GetMeterMultiplier, "client.dll", "F3 0F 10 81 ? ? ? ? C3 CC CC CC CC CC CC CC 48 85 D2", 0x0);
-
-static BOOL CALLBACK TeamFortressWindow(HWND hWindow, LPARAM lParam)
-{
-	DWORD iProcess1 = GetCurrentProcessId();
-	DWORD iProcess2; GetWindowThreadProcessId(hWindow, &iProcess2);
-	if (iProcess1 != iProcess2)
-		return TRUE;
-
-	char sWindowTitle[64];
-	GetWindowText(hWindow, sWindowTitle, sizeof(sWindowTitle));
-	switch (FNV1A::Hash32(sWindowTitle))
-	{
-	case FNV1A::Hash32Const("Team Fortress 2 - Direct3D 9 - 64 Bit"):
-	case FNV1A::Hash32Const("Team Fortress 2 - Vulkan - 64 Bit"):
-		break;
-	default:
-		return TRUE;
-	}
-
-	*reinterpret_cast<HWND*>(lParam) = hWindow;
-	return FALSE;
-}
-
-
 
 void SDK::Output(const char* sFunction, const char* sLog, Color_t tColor,
 	int iTo, const char* sIcon, int iMessageBox,
@@ -143,18 +120,62 @@ std::string SDK::ConvertWideToUTF8(const std::wstring& sSource)
 	sResult.pop_back(); return sResult;
 }
 
-HWND SDK::GetTeamFortressWindow()
+std::string SDK::GetProcessName()
+{
+	static std::string sName = "";
+	if (sName.empty())
+		sName = GetProcessName(GetCurrentProcessId());
+	return sName;
+}
+std::string SDK::GetProcessName(DWORD dwProcessID)
+{
+	HANDLE hProcess = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, dwProcessID);
+	if (!hProcess)
+		return "";
+
+	if (char szBuffer[MAX_PATH]; GetModuleBaseNameA(hProcess, nullptr, szBuffer, sizeof(szBuffer)))
+	{
+		CloseHandle(hProcess);
+		return szBuffer;
+	}
+
+	CloseHandle(hProcess);
+	return "";
+}
+
+static DWORD s_dwProcessID;
+static BOOL CALLBACK EnumWindow(HWND hWindow, LPARAM lParam)
+{
+	DWORD dwProcessID; GetWindowThreadProcessId(hWindow, &dwProcessID);
+	if (dwProcessID != s_dwProcessID)
+		return TRUE;
+
+	*reinterpret_cast<HWND*>(lParam) = hWindow;
+	return FALSE;
+}
+HWND SDK::GetProcessWindow()
 {
 	static HWND hWindow = nullptr;
 	if (!hWindow)
-		EnumWindows(TeamFortressWindow, reinterpret_cast<LPARAM>(&hWindow));
+		hWindow = GetProcessWindow(GetCurrentProcessId());
 	return hWindow;
 }
-
-bool SDK::IsGameWindowInFocus()
+HWND SDK::GetProcessWindow(DWORD dwProcessID)
 {
-	HWND hWindow = GetTeamFortressWindow();
-	return hWindow == GetForegroundWindow() || !hWindow;
+	s_dwProcessID = dwProcessID;
+	HWND hWindow = nullptr;
+	EnumWindows(EnumWindow, reinterpret_cast<LPARAM>(&hWindow));
+	return hWindow;
+}
+bool SDK::IsWindowFocused()
+{
+	HWND hForegroundWindow = GetForegroundWindow();
+	return hForegroundWindow == GetProcessWindow();
+}
+bool SDK::IsWindowFocused(HWND hWindow)
+{
+	HWND hForegroundWindow = GetForegroundWindow();
+	return hForegroundWindow == hWindow;
 }
 
 bool SDK::StdRandomBool()

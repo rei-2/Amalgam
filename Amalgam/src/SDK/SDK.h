@@ -94,8 +94,13 @@ namespace SDK
 	std::wstring ConvertUtf8ToWide(const std::string& sSource);
 	std::string ConvertWideToUTF8(const std::wstring& sSource);
 
-	HWND GetTeamFortressWindow();
-	bool IsGameWindowInFocus();
+	std::string GetProcessName();
+	std::string GetProcessName(DWORD dwProcessID);
+
+	HWND GetProcessWindow();
+	HWND GetProcessWindow(DWORD dwProcessID);
+	bool IsWindowFocused();
+	bool IsWindowFocused(HWND hWindow);
 
 	inline std::default_random_engine Random = {};
 	bool StdRandomBool();

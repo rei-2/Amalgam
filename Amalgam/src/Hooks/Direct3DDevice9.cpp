@@ -84,7 +84,7 @@ MAKE_HOOK(VGuiSurface_SetCursor, U::Memory.GetVirtual(I::MatSystemSurface, 51), 
 
 void WndProc::Initialize()
 {
-	hwWindow = SDK::GetTeamFortressWindow();
+	hwWindow = SDK::GetProcessWindow();
 
 	Original = reinterpret_cast<WNDPROC>(SetWindowLongPtr(hwWindow, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(Func)));
 }

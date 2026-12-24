@@ -9,23 +9,6 @@
 #include "../Features/Visuals/Visuals.h"
 #include "../Features/Spectate/Spectate.h"
 #include "../SDK/Events/Events.h"
-#include <Psapi.h>
-
-static inline std::string GetProcessName(DWORD dwProcessID)
-{
-	HANDLE hProcess = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, dwProcessID);
-	if (!hProcess)
-		return "";
-
-	if (char buffer[MAX_PATH]; GetModuleBaseName(hProcess, nullptr, buffer, sizeof(buffer) / sizeof(char)))
-	{
-		CloseHandle(hProcess);
-		return buffer;
-	}
-
-	CloseHandle(hProcess);
-	return "";
-}
 
 static inline bool CheckDXLevel()
 {
@@ -79,7 +62,7 @@ void CCore::LogFailText()
 
 void CCore::Load()
 {
-	if (m_bUnload = m_bFailed = FNV1A::Hash32(GetProcessName(GetCurrentProcessId()).c_str()) != FNV1A::Hash32Const("tf_win64.exe"))
+	if (m_bUnload = m_bFailed = FNV1A::Hash32(SDK::GetProcessName().c_str()) != FNV1A::Hash32Const("tf_win64.exe"))
 	{
 		AppendFailText("Invalid process");
 		return;
@@ -90,14 +73,14 @@ void CCore::Load()
 	{
 		auto uSignature = U::Memory.FindSignature("client.dll", "48 8B 0D ? ? ? ? 48 8B 10 48 8B 19 48 8B C8 FF 92");
 		auto uDereference = uSignature ? *reinterpret_cast<uintptr_t*>(U::Memory.RelToAbs(uSignature)) : 0;
-		auto hWindow = SDK::GetTeamFortressWindow();
+		auto hWindow = SDK::GetProcessWindow();
 		if (uDereference && hWindow)
 			break;
 
 		Sleep(500), flTime += 0.5f;
 		if (m_bUnload = m_bFailed = flTime >= 60.f)
 		{
-			AppendFailText(std::format("Failed to load in time:\n  {:#x} ({:#x})\n  {:#x}", uDereference, uSignature, uintptr_t(hWindow)).c_str());
+			AppendFailText(std::format("Failed to load in time:\n  {:#x} -> {:#x}\n  {:#x}", uSignature, uDereference, uintptr_t(hWindow)).c_str());
 			return;
 		}
 		if (m_bUnload = m_bFailed = U::KeyHandler.Down(VK_F11, true))
@@ -123,7 +106,7 @@ void CCore::Loop()
 {
 	while (true)
 	{
-		bool bShouldUnload = U::KeyHandler.Down(VK_F11, true) && SDK::IsGameWindowInFocus() || m_bUnload;
+		bool bShouldUnload = U::KeyHandler.Down(VK_F11, true) && SDK::IsWindowFocused() || m_bUnload;
 		if (bShouldUnload)
 			break;
 

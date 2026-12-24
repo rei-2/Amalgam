@@ -10,7 +10,7 @@ void CKeyHandler::StoreKey(byte iKey, KeyStorage* pStorage)
 		pStorage = &m_aKeyStorage[iKey];
 
 	// down
-	const bool bDown = iKey && GetAsyncKeyState(iKey) & 0x8000 && SDK::IsGameWindowInFocus();
+	const bool bDown = iKey && GetAsyncKeyState(iKey) & 0x8000 && SDK::IsWindowFocused();
 
 	// pressed
 	const bool bPressed = bDown && !pStorage->m_bIsDown;
