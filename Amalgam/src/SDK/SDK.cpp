@@ -150,14 +150,19 @@ static BOOL CALLBACK EnumWindow(HWND hWindow, LPARAM lParam)
 	if (dwProcessID != s_dwProcessID)
 		return TRUE;
 
-	if (!*reinterpret_cast<HWND*>(lParam))
-		*reinterpret_cast<HWND*>(lParam) = hWindow;
+	bool bFirst = !*reinterpret_cast<HWND*>(lParam);
+	bool bVisible = IsWindowVisible(hWindow);
+	bool bEnabled = IsWindowEnabled(hWindow);
+	bool bChild = GetWindow(hWindow, GW_OWNER);
 
 	static auto Msg = U::Memory.GetModuleExport<void(*)(const char* pMsgFormat, ...)>("tier0.dll", "Msg");
-	char sWindowTitle[64];
-	GetWindowText(hWindow, sWindowTitle, sizeof(sWindowTitle));
-	Msg("%s, %i\n", sWindowTitle, uintptr_t(hWindow));
+	char sWindowTitle[64]; GetWindowText(hWindow, sWindowTitle, sizeof(sWindowTitle));
+	Msg("COPYME: %i, \"%s\", %i, %i, %i, %i\n", uintptr_t(hWindow), sWindowTitle, bFirst, bVisible, bEnabled, bChild);
 
+	if (!bFirst || !bVisible || !bEnabled || bChild)
+		return TRUE;
+
+	*reinterpret_cast<HWND*>(lParam) = hWindow;
 	return TRUE;
 }
 HWND SDK::GetProcessWindow()
